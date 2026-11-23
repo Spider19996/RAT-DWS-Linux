@@ -7,9 +7,10 @@ Not affiliated with Mad Catz or Saitek.
 > **Use at your own risk.** The program writes directly into the mouse and can make it unusable.
 > Every write is preceded by an automatic backup and verified by reading back, but there is no warranty.
 
-![Buttons](docs/screenshots/buttons.png)
-
-![Macros](docs/screenshots/macros.png)
+<p align="center">
+  <img src="docs/screenshots/buttons.png" width="45%" alt="Buttons">
+  <img src="docs/screenshots/macros.png" width="45%" alt="Macros">
+</p>
 
 ## Features
 

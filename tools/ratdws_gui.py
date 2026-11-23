@@ -4,7 +4,7 @@
 Start:  python3 tools/ratdws_gui.py
         python3 tools/ratdws_gui.py --demo docs/profile1.bin    (look around without a mouse)
 """
-import os, sys, time
+import os, random, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ratdws_core as core
@@ -2016,10 +2016,20 @@ class Window(QMainWindow):
         self.update_live()
 
     def test_notification(self):
-        """Shows the real profile-change notification for the current profile."""
-        s = self.slot_no()
-        self.notify(T("Profil {s} aktiv").format(s=s), self.name.text().strip() or T("Profil der Maus gewechselt"),
-                    kind="profile", force=True)
+        """Shows one of the real notifications at random: profile switch, DPI level or wireless link."""
+        kind = random.choice(("profile", "dpi", "wireless"))
+        if kind == "profile":
+            s = random.choice(core.SLOTS)
+            n = getattr(self, "names", {}).get(s, "") or (self.name.text().strip() if s == self.slot_no() else "")
+            self.notify(T("Profil {s} aktiv").format(s=s), n or T("Profil der Maus gewechselt"),
+                        kind="profile", force=True)
+        elif kind == "dpi":
+            lvl = random.randrange(core.DPI_LEVELS)
+            self.notify(T("DPI-Stufe {lvl}").format(lvl=lvl + 1), T("{dpi} DPI").format(dpi=self.dpi[lvl].value()),
+                        kind="dpi", force=True)
+        else:
+            msg = random.choice((T("Funkverbindung: verbunden"), T("Funkverbindung: getrennt")))
+            self.notify(T("R.A.T. DWS"), msg, kind="wireless", force=True)
 
     def notify(self, title, body, kind=None, force=False):
         """Notification if the kind is switched on in the settings (force: always)."""
