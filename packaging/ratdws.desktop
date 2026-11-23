@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=R.A.T. DWS
+GenericName=Mouse configuration
+GenericName[de]=Mauskonfiguration
+Comment=Configure the Mad Catz R.A.T. DWS: DPI, buttons, macros, profiles
+Comment[de]=Mad Catz R.A.T. DWS einstellen: DPI, Tasten, Makros, Profile
+Exec=python3 -B "@APPDIR@/tools/ratdws_gui.py"
+Icon=ratdws
+Terminal=false
+StartupWMClass=ratdws
+Categories=Settings;HardwareSettings;
+Keywords=Maus;Mouse;DPI;Mad Catz;RAT;

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4d5560"/>
+      <stop offset="1" stop-color="#2b3036"/>
+    </linearGradient>
+  </defs>
+  <!-- mouse body -->
+  <path d="M64 10c-20 0-34 14-34 34v40c0 22 14 34 34 34s34-12 34-34V44c0-20-14-34-34-34z"
+        fill="url(#body)" stroke="#1b1e22" stroke-width="3"/>
+  <!-- Tastentrennung -->
+  <path d="M64 10v42M30 52h68" stroke="#1b1e22" stroke-width="3" fill="none"/>
+  <!-- Mausrad -->
+  <rect x="58" y="22" width="12" height="22" rx="6" fill="#3daee9"/>
+  <!-- Seitentasten -->
+  <rect x="24" y="62" width="9" height="14" rx="3" fill="#3daee9"/>
+  <rect x="24" y="80" width="9" height="14" rx="3" fill="#3daee9"/>
+  <!-- Akzent -->
+  <path d="M46 98c10 8 26 8 36 0" stroke="#3daee9" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,2 @@
+# Mad Catz R.A.T. DWS: access for the logged-in user without sudo
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0738", ATTRS{idProduct}=="0c09", TAG+="uaccess"
