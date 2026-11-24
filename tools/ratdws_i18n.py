@@ -376,6 +376,7 @@ EN = {
     'Zuletzt erkannt: (noch nichts)': 'Last detected: (nothing yet)',
     'Automatisch: Profil {s} für {c}': 'Automatic: profile {s} for {c}',
     'Benachrichtigungen': 'Notifications',
+    'Beim Anmelden automatisch starten (minimiert im Tray, falls aktiv)': 'Start automatically at login (minimized to tray if enabled)',
     'Profilwechsel': 'Profile switch',
     'DPI-Stufe': 'DPI level',
     'Funkverbindung': 'Wireless connection',

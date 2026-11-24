@@ -994,7 +994,7 @@ def ask_disclaimer():
     return False
 
 
-_note_ids = {}                                           # last message shown per kind
+_note_ids = {}                                           # last message shown per kind: (id, time)
 
 
 def send_notification(title, body, ms=4000, kind=None):
@@ -1004,15 +1004,42 @@ def send_notification(title, body, ms=4000, kind=None):
     if not exe:
         return False
     args = [exe, "-p", "-a", "R.A.T. DWS", "-i", "ratdws", "-t", str(ms)]
-    if kind in _note_ids:
-        args += ["-r", str(_note_ids[kind])]
+    now = time.monotonic()
+    if kind in _note_ids and now - _note_ids[kind][1] < ms / 1000:   # only replace a message still on screen
+        args += ["-r", str(_note_ids[kind][0])]
     try:
-        out = subprocess.run(args + [title, body], capture_output=True, text=True, timeout=3).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+        res = subprocess.run(args + [title, body], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("notify-send fehlgeschlagen: %s", e)
+        return False
+    out = res.stdout.strip()
+    if res.returncode != 0:
+        log.warning("notify-send Fehlercode %s: %s", res.returncode, res.stderr.strip())
         return False
     if kind and out.isdigit():
-        _note_ids[kind] = int(out)
+        _note_ids[kind] = (int(out), now)
     return True
+
+
+AUTOSTART_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                              "autostart", "ratdws.desktop")
+
+
+def set_autostart(on):
+    """Creates or removes the XDG autostart entry (starts the program with --minimized)."""
+    try:
+        if not on:
+            if os.path.exists(AUTOSTART_FILE):
+                os.remove(AUTOSTART_FILE)
+            return
+        os.makedirs(os.path.dirname(AUTOSTART_FILE), exist_ok=True)
+        script = os.path.abspath(__file__)
+        with open(AUTOSTART_FILE, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=R.A.T. DWS\nIcon=ratdws\nTerminal=false\n"
+                    f'Exec=python3 -B "{script}" --minimized\nX-GNOME-Autostart-enabled=true\n')
+        log.info("Autostart eingerichtet: %s", AUTOSTART_FILE)
+    except OSError as e:
+        log.warning("Autostart nicht möglich: %s", e)
 
 
 def match_rule(rules, window_class):
@@ -1083,6 +1110,8 @@ class EventThread(QThread):
                     raw = lis.read(0.5)
                 except core.DeviceError:
                     break
+                if raw:
+                    log.debug("Roh-Ereignis: %s", bytes(raw).hex(" "))
                 d = core.parse_event(raw) if raw else None
                 if d:
                     self.got.emit(d)
@@ -1291,6 +1320,10 @@ class Window(QMainWindow):
         self.tray_close_cb = QCheckBox(T("Beim Schließen des Fensters im Tray weiterlaufen"))
         v.addWidget(self.tray_cb)
         v.addWidget(self.tray_close_cb)
+        self.autostart_cb = QCheckBox(T("Beim Anmelden automatisch starten (minimiert im Tray, falls aktiv)"))
+        self.autostart_cb.setChecked(os.path.exists(AUTOSTART_FILE))
+        self.autostart_cb.toggled.connect(set_autostart)
+        v.addWidget(self.autostart_cb)
         if not QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_cb.setToolTip(T("Auf diesem System ist kein Tray verfügbar."))
         lay.addWidget(box)
@@ -1939,7 +1972,8 @@ class Window(QMainWindow):
         QApplication.setQuitOnLastWindowClosed(not (on and self.tray_close_cb.isChecked()))
 
     def build_tray(self):
-        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        # monochrome Breeze symbol like the other tray icons (the theme recolors it); the app icon is the fallback
+        self.tray = QSystemTrayIcon(QIcon.fromTheme("input-mouse-symbolic", self.windowIcon()), self)
         self.tray.setToolTip("R.A.T. DWS")
         menu = QMenu()
         self.tray_show = menu.addAction(T("Fenster anzeigen"))
@@ -2013,6 +2047,8 @@ class Window(QMainWindow):
             msg = T("Funkverbindung: verbunden") if d["connected"] else T("Funkverbindung: getrennt")
             self.statusBar().showMessage(msg, 6000)
             self.notify(T("R.A.T. DWS"), msg, kind="wireless")
+            if d["connected"]:
+                QTimer.singleShot(1000, self.wake_events)
         self.update_live()
 
     def test_notification(self):
@@ -2045,6 +2081,20 @@ class Window(QMainWindow):
                 self.tray.showMessage(title, body, QSystemTrayIcon.MessageIcon.Information, 4000)
             else:
                 log.warning("Benachrichtigung nicht möglich (notify-send fehlt): %s", title)
+
+    def wake_events(self):
+        """After waking/reconnecting the mouse only sends its messages again once it got a command: send a harmless one."""
+        if self._workers or self.demo:
+            return
+
+        def job():
+            m = core.Mouse()
+            try:
+                m.active()
+            finally:
+                m.close()
+        log.info("Maus wieder verbunden: Abfrage, damit sie wieder Meldungen sendet")
+        self.run(job, lambda _r: None, "", quiet=True, fail=lambda msg: log.warning("Aufwecken fehlgeschlagen: %s", msg))
 
     def update_live(self):
         parts = [self.live.get("dpi", "")]
@@ -2553,7 +2603,7 @@ class Window(QMainWindow):
                  fail=(lambda msg: log.warning("Automatischer Profilwechsel fehlgeschlagen: %s", msg)) if quiet else None)
 
     def set_active_slot(self, a):
-        changed = a and a != getattr(self, "active_slot", None) and getattr(self, "active_slot", None) is not None
+        changed = bool(a) and a != getattr(self, "active_slot", None)
         self.active_slot = a
         if changed:
             n = getattr(self, "names", {}).get(a, "")
@@ -2630,7 +2680,8 @@ def main():
     if demo is None and "--screenshot" not in sys.argv and not ask_disclaimer():
         sys.exit(0)                                               # not confirmed: send nothing to the mouse
     w = Window(demo)
-    w.show()
+    if not ("--minimized" in sys.argv and w.tray is not None and w.tray.isVisible()):
+        w.show()
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))   # e.g. from a new instance
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
