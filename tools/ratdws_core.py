@@ -56,6 +56,10 @@ KEYS.update({"enter": 40, "esc": 41, "backspace": 42, "tab": 43, "space": 44, "m
              "pagedown": 78, "right": 79, "left": 80, "down": 81, "up": 82, "capslock": 57,
              "printscreen": 70, "pause": 72, "menu": 101})
 KEYS.update({f"f{i}": 57 + i for i in range(1, 13)})
+KEYS.update({f"f{i}": 91 + i for i in range(13, 25)})            # F13..F24 = HID 104..115
+KEYS.update({"scrolllock": 71, "numlock": 83, "kpdiv": 84, "kpmul": 85, "kpminus": 86, "kpplus": 87,
+             "kpenter": 88, "kpdot": 99, "kp0": 98})
+KEYS.update({f"kp{i}": 88 + i for i in range(1, 10)})             # Num 1..9 = HID 89..97
 KEY_NAME = {v: k for k, v in KEYS.items()}
 
 CONSUMER = [("Play/Pause", 0xCD), (T("Nächster Titel"), 0xB5), (T("Vorheriger Titel"), 0xB6),
@@ -85,18 +89,24 @@ _DISPLAY = {
            "space": "Leertaste", "backspace": "Rücktaste", "delete": "Entf", "insert": "Einfg",
            "home": "Pos1", "end": "Ende", "pageup": "Bild auf", "pagedown": "Bild ab", "esc": "Esc",
            "tab": "Tab", "up": "Pfeil hoch", "down": "Pfeil runter", "left": "Pfeil links",
-           "right": "Pfeil rechts"},
+           "right": "Pfeil rechts", "pause": "Pause", "printscreen": "Druck", "menu": "Menü", "capslock": "Feststell",
+           "scrolllock": "Rollen", "numlock": "Num-Lock"},
     "en": {"ctrl": "Ctrl", "shift": "Shift", "alt": "Alt", "gui": "Win", "rctrl": "Right Ctrl",
            "rshift": "Right Shift", "ralt": "AltGr", "rgui": "Right Win", "enter": "Enter",
            "space": "Space", "backspace": "Backspace", "delete": "Delete", "insert": "Insert",
            "home": "Home", "end": "End", "pageup": "Page up", "pagedown": "Page down", "esc": "Esc",
-           "tab": "Tab", "up": "Up", "down": "Down", "left": "Left", "right": "Right"}}
+           "tab": "Tab", "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+           "pause": "Pause", "printscreen": "Print", "menu": "Menu", "capslock": "Caps Lock",
+           "scrolllock": "Scroll Lock", "numlock": "Num Lock"}}
 
 
 def display_key(name):
     """Display name of a key in the selected language ('ctrl' -> 'Strg', 'a' -> 'A')."""
     n = _DISPLAY.get(LANG, _DISPLAY["en"]).get(name)
-    return n or (name.upper() if len(name) == 1 else name)
+    if not n and name.startswith("kp"):
+        rest = {"div": "/", "mul": "*", "minus": "−", "plus": "+", "enter": "Enter", "dot": ","}.get(name[2:], name[2:])
+        n = "Num " + rest
+    return n or (name.upper() if len(name) == 1 or (name[0] == "f" and name[1:].isdigit()) else name)
 
 
 def keys_display(mods, usages):

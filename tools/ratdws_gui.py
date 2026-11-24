@@ -141,10 +141,89 @@ def _evdev_to_hid():
     for i in range(10):
         t[59 + i] = 58 + i                                         # F1..F10
     t[87], t[88] = 68, 69                                          # F11, F12
+    for i in range(12):
+        t[183 + i] = 104 + i                                       # F13..F24
     return t
 
 
 EVDEV_TO_HID = _evdev_to_hid()
+
+
+KEY_GROUPS = [
+    (T("Funktionstasten"), [f"f{i}" for i in range(1, 25)], 6),
+    (T("Navigation"), ["insert", "home", "pageup", "delete", "end", "pagedown", "up", "down", "left", "right"], 3),
+    (T("Sondertasten"), ["esc", "tab", "enter", "space", "backspace", "capslock", "printscreen",
+                         "scrolllock", "pause", "menu"], 4),
+    (T("Ziffernblock"), ["numlock", "kpdiv", "kpmul", "kpminus", "kp7", "kp8", "kp9", "kpplus",
+                         "kp4", "kp5", "kp6", "kpenter", "kp1", "kp2", "kp3", "kpdot", "kp0"], 4),
+    (T("Buchstaben"), list("abcdefghijklmnopqrstuvwxyz"), 9),
+    (T("Ziffern"), list("1234567890"), 10),
+]
+
+
+class KeyPicker(QDialog):
+    """Chooses a key combination with buttons: modifiers can be toggled on and combined with one key,
+    or taken alone (e.g. only Strg)."""
+
+    def __init__(self, parent, mods=0):
+        super().__init__(parent)
+        self.setWindowTitle(T("Taste auswählen"))
+        self.key, self.mods = None, mods
+        lay = QVBoxLayout(self)
+
+        box = QGroupBox(T("Zusatztasten (gehalten, auch allein möglich)"))
+        grid = QGridLayout(box)
+        self.mod_btns = {}
+        for i, (name, bit) in enumerate((("ctrl", 1), ("shift", 2), ("alt", 4), ("gui", 8),
+                                         ("rctrl", 16), ("rshift", 32), ("ralt", 64), ("rgui", 128))):
+            b = QPushButton(core.display_key(name))
+            b.setCheckable(True)
+            b.setChecked(bool(mods & bit))
+            b.toggled.connect(self._update)
+            grid.addWidget(b, i // 4, i % 4)
+            self.mod_btns[bit] = b
+        lay.addWidget(box)
+
+        tabs = QTabWidget()
+        self.key_btns = []
+        for title, names, cols in KEY_GROUPS:
+            page = QWidget()
+            g = QGridLayout(page)
+            for i, name in enumerate(names):
+                b = QPushButton(core.display_key(name))
+                b.setCheckable(True)
+                b.setMinimumWidth(64)
+                b.clicked.connect(lambda checked, n=name, btn=b: self._key(n, btn, checked))
+                g.addWidget(b, i // cols, i % cols)
+                self.key_btns.append(b)
+            g.setRowStretch(g.rowCount(), 1)
+            tabs.addTab(page, title)
+        lay.addWidget(tabs, 1)
+
+        self.preview = QLabel()
+        lay.addWidget(self.preview)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        self.ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        lay.addWidget(bb)
+        self._update()
+
+    def _key(self, name, btn, checked):
+        for b in self.key_btns:
+            if b is not btn:
+                b.setChecked(False)
+        self.key = core.KEYS[name] if checked else None
+        self._update()
+
+    def _update(self):
+        self.mods = sum(bit for bit, b in self.mod_btns.items() if b.isChecked())
+        keys = [self.key] if self.key is not None else []
+        if self.mods or keys:
+            self.preview.setText(T("Auswahl: {k}").format(k=core.keys_display(self.mods, keys)))
+        else:
+            self.preview.setText(T("Noch nichts ausgewählt."))
+        self.ok.setEnabled(bool(self.mods or keys))
 
 
 class KeyInput(QWidget):
@@ -165,7 +244,12 @@ class KeyInput(QWidget):
         self.toggle.setText("Aa")
         self.toggle.setCheckable(True)
         self.toggle.setToolTip(T("Als Text eingeben, z. B. Strg+A (für Tasten, die KDE selbst abfängt)"))
+        self.special = QToolButton()
+        self.special.setIcon(icon("input-keyboard"))
+        self.special.setToolTip(T("Taste aus einer Liste wählen (auch F13 bis F24 und andere Tasten, die es auf vielen Tastaturen nicht gibt)"))
+        self.special.clicked.connect(self._pick)
         lay.addWidget(self.edit, 1)
+        lay.addWidget(self.special)
         lay.addWidget(self.toggle)
         self.toggle.toggled.connect(self._mode)
         self.edit.textEdited.connect(lambda _t: self.changed.emit() if self.toggle.isChecked() else None)
@@ -189,6 +273,17 @@ class KeyInput(QWidget):
             self.edit.setPlaceholderText(T("Hier die Tasten drücken …"))
             self._show()
         self.changed.emit()
+
+    def _pick(self):
+        dlg = KeyPicker(self, self.mods)
+        if dlg.exec():
+            keys = [dlg.key] if dlg.key is not None else []
+            if self.single:                    # only one key allowed: modifier alone counts as that key
+                keys = keys or [224 + dlg.mods.bit_length() - 1]
+                self.set_value(0, keys)
+            else:
+                self.set_value(dlg.mods, keys)
+            self.changed.emit()
 
     def _show(self):
         self.edit.setText(core.keys_display(self.mods, self.keys) if (self.mods or self.keys) else "")
