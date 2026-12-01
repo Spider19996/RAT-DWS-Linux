@@ -118,7 +118,7 @@ EN = {
     "Taste auf Standard": "Reset button to default", 
     "Fehler": "Error",
     "● = auf der Maus aktives Profil": "● = profile active on the mouse",
-    "Verbunden": "Connected", "Wechsle Profil …": "Switching profile …", 
+    "Verbunden": "Connected", "Warte auf die Maus – bitte kurz bewegen": "Waiting for the mouse – move it briefly", "Wechsle Profil …": "Switching profile …", 
     "Hinzufügen": "Add", "Entfernen": "Remove", "Hoch": "Up", "Runter": "Down",
     "Funktion:": "Function:", "Profil:": "Profile:", "Taste": "Button", "Funktion": "Function",
     

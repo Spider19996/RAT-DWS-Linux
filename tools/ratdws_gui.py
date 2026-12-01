@@ -1260,6 +1260,12 @@ class Window(QMainWindow):
         self.worker = None
         self._workers = set()                 # threads live until they have really ended
         self.loaded_ok = False                # profile was read from the mouse
+        self._loading = False                 # a profile is being read right now
+        self._load_gen = 0                    # results of older read attempts are ignored
+        self._retries = 0
+        self.retry_timer = QTimer(self)       # tries again while the mouse sleeps
+        self.retry_timer.setSingleShot(True)
+        self.retry_timer.timeout.connect(self.retry_load)
         self.events = None                    # listener for messages from the mouse
         self.wireless = None                  # wireless: True connected, False disconnected, None unknown
         self.live = {}
@@ -1364,6 +1370,10 @@ class Window(QMainWindow):
         self.event_timer.timeout.connect(self.start_events)
         self.event_timer.start()
         QTimer.singleShot(0, self.reload)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        QTimer.singleShot(0, self.retry_now)          # the user wants to see the profile: do not wait for the timer
 
     def _settings(self):
         w = QWidget()
@@ -2129,6 +2139,7 @@ class Window(QMainWindow):
     def on_mouse_event(self, d):
         t = d["type"]
         log.debug("Mausmeldung: %s", d)
+        self.retry_now()                                        # the mouse is awake
         if t == "profile":
             self.set_active_slot(d["slot"])
             self.statusBar().showMessage(T("Profil an der Maus gewechselt: {s}").format(s=d["slot"]), 4000)
@@ -2226,6 +2237,9 @@ class Window(QMainWindow):
 
     # ---- put a macro from the library on a button
     def assign_macro(self, macro):
+        if not self.loaded_ok:
+            QMessageBox.warning(self, T("Fehler"), T("Das Profil wurde noch nicht von der Maus gelesen. Bitte „Neu laden“."))
+            return
         labels = list(core.BUTTON_LABELS)
         label, ok = QInputDialog.getItem(
             self, T("Auf Taste legen"),
@@ -2365,6 +2379,11 @@ class Window(QMainWindow):
         for w in (self.slot, self.btn_rename, self.btn_active, self.btn_reset, self.btn_reload, self.btn_apply,
                   self.tabs, self.lang_cb):
             w.setEnabled(enabled)
+        if enabled and not self.loaded_ok and not self.demo:  # nothing read yet: nothing to edit or write
+            for w in (self.btn_rename, self.btn_reset, self.btn_apply):
+                w.setEnabled(False)
+        for i in (0, 1):                                      # buttons and sensor show the profile
+            self.tabs.widget(i).setEnabled(self.loaded_ok or bool(self.demo))
         if self.demo and enabled:
             for w in (self.btn_active, self.btn_apply):
                 w.setEnabled(False)
@@ -2420,29 +2439,84 @@ class Window(QMainWindow):
     def reload(self, *_, force=False):
         slot = self.slot_no()
         self.loaded_ok = False
+        self.retry_timer.stop()
+        self._retries = 0
         if force:
             self.names = {}                                   # read everything from the mouse again
-        cached = dict(getattr(self, "names", {}))
         if self.demo:
             self.fill(bytearray(open(self.demo, "rb").read()), "Demo", {}, None)
             self.conn_lbl.setText(T("Demo-Modus – ohne Maus, nichts wird gesendet."))
             self.set_ui(True)
             return
 
+        self.load(slot)
+
+    def load(self, slot):
+        """Reads the profile. A sleeping mouse is no error: no popup, it is tried again later."""
+        cached = dict(getattr(self, "names", {}))
+        self._load_gen += 1
+        gen = self._load_gen
+        self._loading = True
+
         def job():
-            m = core.Mouse()
             try:
-                d = bytearray(m.profile(slot))
-                macros = {}
-                for i in range(core.N_BUTTONS):
-                    if core.button_get(d, i)[0] == 6:
-                        raw = m.macro_read(self.macro_index(i))
-                        macros[i] = (core.decode_macro(raw)[0], raw)
-                names = {s: (cached[s] if s in cached and s != slot else m.name(s)) for s in core.SLOTS}
-                return d, names[slot], macros, m.active(), names
-            finally:
-                m.close()
-        self.run(job, lambda r: self.loaded(r), T("Lese Profil {slot} …").format(slot=slot))
+                m = core.Mouse()
+                try:
+                    d = bytearray(m.profile(slot))
+                    macros = {}
+                    for i in range(core.N_BUTTONS):
+                        if core.button_get(d, i)[0] == 6:
+                            raw = m.macro_read(self.macro_index(i))
+                            macros[i] = (core.decode_macro(raw)[0], raw)
+                    names = {s: (cached[s] if s in cached and s != slot else m.name(s)) for s in core.SLOTS}
+                    return d, names[slot], macros, m.active(), names
+                finally:
+                    m.close()
+            except core.DeviceError as e:
+                return e
+
+        def done(r):
+            if gen != self._load_gen:
+                return
+            self._loading = False
+            if isinstance(r, core.DeviceError):
+                self.load_failed(str(r))
+            else:
+                self.loaded(r)
+
+        def failed(msg):                                      # unexpected error: report it
+            if gen == self._load_gen:
+                self._loading = False
+                self.error(msg)
+        self.run(job, done, T("Lese Profil {slot} …").format(slot=slot), fail=failed)
+
+    def load_failed(self, msg):
+        delay = (10, 20, 30, 60)[min(self._retries, 3)]
+        self._retries += 1
+        log.info("Profil nicht gelesen, neuer Versuch in %d s: %s", delay, msg)
+        self.set_ui(True)
+        self.statusBar().clearMessage()
+        self.conn_lbl.setText(T("Warte auf die Maus – bitte kurz bewegen") if core.find_node() else msg)
+        self.conn_lbl.setToolTip(msg)
+        self.retry_timer.start(delay * 1000)
+
+    def retry_load(self):
+        if self.loaded_ok or self._loading or self.demo:
+            return
+        if self._workers:                                     # another task uses the mouse
+            self.retry_timer.start(2000)
+            return
+        self.retry_timer.stop()
+        self.refresh_devices_if_missing()
+        self.load(self.slot_no())
+
+    def retry_now(self):
+        if self.retry_timer.isActive():                       # only while waiting for the mouse
+            self.retry_load()
+
+    def refresh_devices_if_missing(self):
+        if core.find_node() is None:                          # e.g. the dongle was plugged in later
+            self.refresh_devices()
 
     def rename_profile(self):
         text, ok = QInputDialog.getText(self, T("Profil umbenennen"),
@@ -2462,7 +2536,7 @@ class Window(QMainWindow):
         """Selection at the top: 'Profile 1 – name' and '●' before the profile that is active on the mouse."""
         for i, s in enumerate(core.SLOTS):
             n = getattr(self, "names", {}).get(s, "")
-            if s == self.slot_no() and hasattr(self, "name"):
+            if s == self.slot_no() and self.loaded_ok:
                 n = self.name.text().strip()                         # already show the name that is not saved yet
             mark = "● " if s == getattr(self, "active_slot", None) else ""
             self.slot.setItemText(i, mark + (T("Profil {s} – {n}").format(s=s, n=n) if n else T("Profil {s}").format(s=s)))
@@ -2474,6 +2548,7 @@ class Window(QMainWindow):
         self.fill(d, name, macros, active)
         self.set_ui(True)
         self.conn_lbl.setText(T("Verbunden"))
+        self.conn_lbl.setToolTip("")
         flash, self._flash = getattr(self, "_flash", None), None
         self.statusBar().showMessage(flash, 5000) if flash else self.statusBar().clearMessage()
 
