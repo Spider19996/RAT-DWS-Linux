@@ -2921,6 +2921,8 @@ def main():
     core.BACKUP_KEEP = max(3, QSettings("ratdws", "ratdws").value("backup_keep", core.BACKUP_KEEP, type=int))
     qInstallMessageHandler(qt_message_handler)
     app = QApplication(sys.argv)
+    app.setApplicationName("ratdws")                              # otherwise Qt uses "ratdws_gui.py" (tray icon)
+    app.setApplicationDisplayName("R.A.T. DWS")
     app.setDesktopFileName("ratdws")
     if demo is None and "--screenshot" not in sys.argv and not ask_disclaimer():
         sys.exit(0)                                               # not confirmed: send nothing to the mouse
