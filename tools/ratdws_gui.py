@@ -1335,6 +1335,7 @@ class Window(QMainWindow):
         self.tabs.addTab(self._backup_tab(), icon("document-save"), T("Sicherung"))
         self.tabs.addTab(self._auto_tab(), icon("window"), T("Automatik"))
         self.settings_dialog = PageDialog(self, T("Einstellungen"), self._settings())
+        self.settings_dialog.finished.connect(lambda _r: self.load_settings_ui())   # closing = discard
         self.log_dialog = LogDialog(self, self._log_tab(), self.on_log_shown, self.on_log_hidden)
         self.info_dialog = PageDialog(self, T("Info"), self._info_tab(),
                                       lambda: None if self._workers else self.refresh_info())
@@ -1450,12 +1451,11 @@ class Window(QMainWindow):
         self.set_save_btn = QPushButton(icon("document-save"), T("Speichern"))
         self.set_cancel_btn = QPushButton(icon("dialog-cancel"), T("Abbrechen"))
         self.set_save_btn.clicked.connect(self.save_settings_ui)
-        self.set_cancel_btn.clicked.connect(self.load_settings_ui)
+        self.set_cancel_btn.clicked.connect(self.cancel_settings_ui)
         row.addWidget(self.set_save_btn)
         row.addWidget(self.set_cancel_btn)
         lay.addLayout(row)
-        self.set_save_btn.setEnabled(False)
-        self.set_cancel_btn.setEnabled(False)
+        self.set_save_btn.setEnabled(False)               # Cancel stays available: it also closes the window
         return w
 
     def _stored_settings(self):
@@ -1479,7 +1479,6 @@ class Window(QMainWindow):
         """Save/Cancel only make sense while the page differs from what is stored."""
         dirty = self._shown_settings() != self._stored_settings()
         self.set_save_btn.setEnabled(dirty)
-        self.set_cancel_btn.setEnabled(dirty)
         self.tray_close_cb.setEnabled(self.tray_cb.isChecked() and QSystemTrayIcon.isSystemTrayAvailable())
 
     def load_settings_ui(self):
@@ -1497,6 +1496,10 @@ class Window(QMainWindow):
             sp.blockSignals(False)
         self.settings_changed()
 
+    def cancel_settings_ui(self):
+        self.load_settings_ui()
+        self.settings_dialog.close()
+
     def save_settings_ui(self):
         d = self._shown_settings()
         s = QSettings("ratdws", "ratdws")
@@ -1508,6 +1511,7 @@ class Window(QMainWindow):
         self.apply_tray()                                    # stores the tray options as well
         s.sync()
         self.settings_changed()
+        self.settings_dialog.close()
 
     # ---- log tab
     def _log_tab(self):
