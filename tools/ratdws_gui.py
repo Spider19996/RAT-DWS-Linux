@@ -1092,15 +1092,17 @@ def ask_disclaimer():
 _note_ids = {}                                           # last message shown per kind: (id, time)
 
 
-def send_notification(title, body, ms=4000, kind=None):
+def send_notification(title, body, ms=None, kind=None):
     """Desktop notification via notify-send. A new message of the same kind replaces the old one.
     False if not possible."""
     exe = shutil.which("notify-send")
     if not exe:
         return False
-    args = [exe, "-p", "-a", "R.A.T. DWS", "-i", "ratdws", "-t", str(ms)]
+    args = [exe, "-p", "-a", "R.A.T. DWS", "-i", "ratdws"]
+    if ms:                                               # otherwise: the display time set in the desktop (KDE)
+        args += ["-t", str(ms)]
     now = time.monotonic()
-    if kind in _note_ids and now - _note_ids[kind][1] < ms / 1000:   # only replace a message still on screen
+    if kind in _note_ids and now - _note_ids[kind][1] < (ms or 10000) / 1000:   # only replace a message still on screen
         args += ["-r", str(_note_ids[kind][0])]
     try:
         res = subprocess.run(args + [title, body], capture_output=True, text=True, timeout=3)
@@ -1403,20 +1405,28 @@ class Window(QMainWindow):
         lay.addWidget(box)
 
         box = QGroupBox(T("Benachrichtigungen"))
-        v = QHBoxLayout(box)
-        s = QSettings("ratdws", "ratdws")
+        g = QGridLayout(box)
         self.notify_cbs = {}
-        for key, label, default in (("profile", T("Profilwechsel"), True), ("dpi", T("DPI-Stufe"), False),
-                                    ("wireless", T("Funkverbindung"), True)):
+        self.notify_secs = {}
+        for i, (key, label, default) in enumerate((("profile", T("Profilwechsel"), True), ("dpi", T("DPI-Stufe"), False),
+                                                   ("wireless", T("Funkverbindung"), True))):
             cb = QCheckBox(label)
-            cb.setChecked(s.value("notify_" + key, default, type=bool))
-            cb.toggled.connect(lambda on, k=key: QSettings("ratdws", "ratdws").setValue("notify_" + k, on))
+            cb.toggled.connect(self.settings_changed)
             self.notify_cbs[key] = cb
-            v.addWidget(cb)
+            sp = QSpinBox()
+            sp.setRange(0, 60)
+            sp.setSuffix(" s")
+            sp.setSpecialValueText(T("Standard (KDE)"))
+            sp.setToolTip(T("Anzeigedauer in Sekunden; 0 = Einstellung des Desktops (KDE)."))
+            sp.valueChanged.connect(self.settings_changed)
+            self.notify_secs[key] = sp
+            g.addWidget(cb, i, 0)
+            g.addWidget(QLabel(T("Anzeigedauer:")), i, 1)
+            g.addWidget(sp, i, 2)
         test = QPushButton(icon("preferences-desktop-notification"), T("Testen"))
         test.clicked.connect(self.test_notification)
-        v.addStretch()
-        v.addWidget(test)
+        g.setColumnStretch(3, 1)
+        g.addWidget(test, 0, 4)
         lay.addWidget(box)
 
         box = QGroupBox(T("Tray-Symbol"))
@@ -1426,15 +1436,78 @@ class Window(QMainWindow):
         v.addWidget(self.tray_cb)
         v.addWidget(self.tray_close_cb)
         self.autostart_cb = QCheckBox(T("Beim Anmelden automatisch starten (minimiert im Tray, falls aktiv)"))
-        self.autostart_cb.setChecked(os.path.exists(AUTOSTART_FILE))
-        self.autostart_cb.toggled.connect(set_autostart)
+        self.tray_cb.toggled.connect(self.settings_changed)
+        self.tray_close_cb.toggled.connect(self.settings_changed)
+        self.autostart_cb.toggled.connect(self.settings_changed)
         v.addWidget(self.autostart_cb)
         if not QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_cb.setToolTip(T("Auf diesem System ist kein Tray verfügbar."))
         lay.addWidget(box)
 
         lay.addStretch()
+        row = QHBoxLayout()
+        row.addStretch()
+        self.set_save_btn = QPushButton(icon("document-save"), T("Speichern"))
+        self.set_cancel_btn = QPushButton(icon("dialog-cancel"), T("Abbrechen"))
+        self.set_save_btn.clicked.connect(self.save_settings_ui)
+        self.set_cancel_btn.clicked.connect(self.load_settings_ui)
+        row.addWidget(self.set_save_btn)
+        row.addWidget(self.set_cancel_btn)
+        lay.addLayout(row)
+        self.set_save_btn.setEnabled(False)
+        self.set_cancel_btn.setEnabled(False)
         return w
+
+    def _stored_settings(self):
+        s = QSettings("ratdws", "ratdws")
+        d = {"tray": s.value("tray_enabled", False, type=bool), "tray_close": s.value("tray_close", True, type=bool),
+             "autostart": os.path.exists(AUTOSTART_FILE)}
+        for key, default in (("profile", True), ("dpi", False), ("wireless", True)):
+            d["n_" + key] = s.value("notify_" + key, default, type=bool)
+            d["s_" + key] = s.value("notify_secs_" + key, 0, type=int)
+        return d
+
+    def _shown_settings(self):
+        d = {"tray": self.tray_cb.isChecked(), "tray_close": self.tray_close_cb.isChecked(),
+             "autostart": self.autostart_cb.isChecked()}
+        for key in self.notify_cbs:
+            d["n_" + key] = self.notify_cbs[key].isChecked()
+            d["s_" + key] = self.notify_secs[key].value()
+        return d
+
+    def settings_changed(self, *_):
+        """Save/Cancel only make sense while the page differs from what is stored."""
+        dirty = self._shown_settings() != self._stored_settings()
+        self.set_save_btn.setEnabled(dirty)
+        self.set_cancel_btn.setEnabled(dirty)
+        self.tray_close_cb.setEnabled(self.tray_cb.isChecked() and QSystemTrayIcon.isSystemTrayAvailable())
+
+    def load_settings_ui(self):
+        """Cancel: show the stored values again."""
+        d = self._stored_settings()
+        widgets = [(self.tray_cb, "tray"), (self.tray_close_cb, "tray_close"), (self.autostart_cb, "autostart")]
+        widgets += [(self.notify_cbs[k], "n_" + k) for k in self.notify_cbs]
+        for w, key in widgets:
+            w.blockSignals(True)
+            w.setChecked(d[key])
+            w.blockSignals(False)
+        for k, sp in self.notify_secs.items():
+            sp.blockSignals(True)
+            sp.setValue(d["s_" + k])
+            sp.blockSignals(False)
+        self.settings_changed()
+
+    def save_settings_ui(self):
+        d = self._shown_settings()
+        s = QSettings("ratdws", "ratdws")
+        for key in self.notify_cbs:
+            s.setValue("notify_" + key, d["n_" + key])
+            s.setValue("notify_secs_" + key, d["s_" + key])
+        if d["autostart"] != os.path.exists(AUTOSTART_FILE):
+            set_autostart(d["autostart"])
+        self.apply_tray()                                    # stores the tray options as well
+        s.sync()
+        self.settings_changed()
 
     # ---- log tab
     def _log_tab(self):
@@ -2054,11 +2127,7 @@ class Window(QMainWindow):
 
     # ---- tray
     def setup_tray(self):
-        s = QSettings("ratdws", "ratdws")
-        self.tray_cb.setChecked(s.value("tray_enabled", False, type=bool))
-        self.tray_close_cb.setChecked(s.value("tray_close", True, type=bool))
-        self.tray_cb.toggled.connect(self.apply_tray)
-        self.tray_close_cb.toggled.connect(self.apply_tray)
+        self.load_settings_ui()
         self.apply_tray()
 
     def apply_tray(self, *_):
@@ -2175,16 +2244,18 @@ class Window(QMainWindow):
 
     def notify(self, title, body, kind=None, force=False):
         """Notification if the kind is switched on in the settings (force: always)."""
-        if not force and not self.notify_cbs.get(kind, QCheckBox()).isChecked():
+        stored = self._stored_settings()
+        if not force and not stored.get("n_" + str(kind), False):
             return
         key = (title, body)
         now = time.monotonic()
         if not force and getattr(self, "_last_note", (None, 0))[0] == key and now - self._last_note[1] < 1.5:
             return                                                   # same message twice in a row
         self._last_note = (key, now)
-        if not send_notification(title, body, kind=kind):
+        secs = (self.notify_secs[kind].value() if force else stored["s_" + kind]) if kind in self.notify_secs else 0
+        if not send_notification(title, body, ms=secs * 1000 or None, kind=kind):
             if self.tray is not None and self.tray.isVisible():
-                self.tray.showMessage(title, body, QSystemTrayIcon.MessageIcon.Information, 4000)
+                self.tray.showMessage(title, body, QSystemTrayIcon.MessageIcon.Information, secs * 1000 or 10000)
             else:
                 log.warning("Benachrichtigung nicht möglich (notify-send fehlt): %s", title)
 

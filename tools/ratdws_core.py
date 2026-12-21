@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from ratdws_i18n import T, LANG
 from ratdws_log import log
 
-VERSION = "0.9"
+VERSION = "0.10"
 USB_ID = "0738:0c09"
 
 REPORT_ID, LEN = 0x0C, 9
